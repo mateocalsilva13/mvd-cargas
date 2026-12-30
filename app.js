@@ -226,6 +226,9 @@
   let routeAbortCtrl = null;
   let corridorIndex = [];
   let prohibitedIndex = [];
+  let zonaCRoadsIndex = [];
+  let zonaBRoadsIndex = [];
+  let zonaARoadsIndex = [];
 
   const $ = (id) => document.getElementById(id);
 
@@ -330,15 +333,17 @@
   function buildSpatialIndex() {
     corridorIndex = [];
     prohibitedIndex = [];
+    zonaCRoadsIndex = [];
+    zonaBRoadsIndex = [];
+    zonaARoadsIndex = [];
     if (!window.MVD_ZONAS_GEOJSON || !Array.isArray(window.MVD_ZONAS_GEOJSON.features)) return;
 
     window.MVD_ZONAS_GEOJSON.features.forEach((f) => {
       const cat = featureCategory(f);
-      if (cat !== 'corredor' && cat !== 'prohibida') return;
       const g = f.geometry;
       if (!g || !g.coordinates) return;
       const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-      const name = (f.properties && (f.properties.name || f.properties.DESCRIP)) || (cat === 'corredor' ? 'Corredor' : 'Vía prohibida');
+      const name = (f.properties && (f.properties.name || f.properties.DESCRIP)) || categoryToRuleZone(cat).zoneLabel;
 
       lines.forEach((coords) => {
         let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
@@ -352,7 +357,10 @@
         });
         const entry = { name, pts, minLat, maxLat, minLng, maxLng };
         if (cat === 'corredor') corridorIndex.push(entry);
-        else prohibitedIndex.push(entry);
+        else if (cat === 'prohibida') prohibitedIndex.push(entry);
+        else if (cat === 'zona-c') zonaCRoadsIndex.push(entry);
+        else if (cat === 'zona-b') zonaBRoadsIndex.push(entry);
+        else if (cat === 'zona-a') zonaARoadsIndex.push(entry);
       });
     });
   }
@@ -397,6 +405,38 @@
       }
     }
     return null;
+  }
+
+  function findNearLineWithBearing(lat, lng, index, maxMeters) {
+    const padLat = maxMeters / 110540 + 0.0002;
+    const padLng = maxMeters / (111320 * Math.cos((lat * Math.PI) / 180)) + 0.0002;
+    let best = null;
+    for (let i = 0; i < index.length; i++) {
+      const item = index[i];
+      if (lat < item.minLat - padLat || lat > item.maxLat + padLat || lng < item.minLng - padLng || lng > item.maxLng + padLng) {
+        continue;
+      }
+      const pts = item.pts;
+      for (let j = 0; j < pts.length - 1; j++) {
+        const d = pointToSegMeters(lat, lng, pts[j], pts[j + 1]);
+        if (d <= maxMeters && (!best || d < best.dist)) {
+          best = {
+            name: item.name,
+            dist: d,
+            segBearing: computeBearingDeg(pts[j], pts[j + 1])
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  function isNearPreferredRoad(lat, lng, zone, maxMeters = 55) {
+    if (isNearLineSet(lat, lng, corridorIndex, maxMeters)) return true;
+    if (zone === 'zona-c' && isNearLineSet(lat, lng, zonaCRoadsIndex, maxMeters)) return true;
+    if ((zone === 'exclusion' || zone === 'zona-a') && isNearLineSet(lat, lng, zonaARoadsIndex, maxMeters)) return true;
+    if (zone === 'zona-b' && isNearLineSet(lat, lng, zonaBRoadsIndex, maxMeters)) return true;
+    return false;
   }
 
   function pointInPolygon(lat, lng, ring) {
@@ -606,20 +646,20 @@
     return { level: 'danger', title: 'Se requiere Solicitud de Tolerancia para ingresar', sub: `${v.code} (${v.weightLabel}) restringido las 24 h en ${d.zoneLabel}. ${ramblaNote}`, cta: true, ctaText: 'Solicitar Tolerancia' };
   }
 
-  // Classify a point WITHOUT flagging prohibited roads (used for short transversal crossings)
+  // Classify a point using corridors and zone preferred roads (without flagging prohibited avenues)
   function classifyBaseStatus(lat, lng, vehicle, timeSlot) {
     const corrName = isNearLineSet(lat, lng, corridorIndex, 55);
     if (corrName) return { status: 'corridor', zone: 'corredor', zoneLabel: 'Vía preferente' };
     const z = detectZoneAt(lat, lng);
+    if (vehicle.tier === 'pesado' && z.zone === 'zona-c' && isNearLineSet(lat, lng, zonaCRoadsIndex, 45)) {
+      return { status: 'corridor', zone: 'corredor', zoneLabel: 'Vía preferente Zona C' };
+    }
+    if (vehicle.tier === 'c11' && z.zone === 'exclusion' && timeSlot === 'peak' && isNearLineSet(lat, lng, zonaARoadsIndex, 45)) {
+      return { status: 'corridor', zone: 'corredor', zoneLabel: 'Vía preferente' };
+    }
     const rule = evaluateAccess(vehicle, { zone: z.zone, zoneLabel: z.zoneLabel, address: '' }, timeSlot);
     if (rule.level === 'success') return { status: 'allowed', zone: z.zone, zoneLabel: z.zoneLabel };
     return { status: 'tolerance', zone: z.zone, zoneLabel: z.zoneLabel };
-  }
-
-  function classifyPointStatus(lat, lng, vehicle, timeSlot) {
-    const prohibName = isNearLineSet(lat, lng, prohibitedIndex, 42);
-    if (prohibName) return { status: 'prohibited', zone: 'prohibido', zoneLabel: prohibName };
-    return classifyBaseStatus(lat, lng, vehicle, timeSlot);
   }
 
   function nearestStepStreet(lat, lng, steps) {
@@ -1102,11 +1142,29 @@
     const coordsLngLat = osrmRoute.geometry.coordinates.map((c) => [c[0], c[1]]);
     const steps = osrmRoute.legs && osrmRoute.legs[0] ? osrmRoute.legs[0].steps : [];
 
-    // Pass 1: flag vertices near prohibited lines + compute base zone/corridor info
-    const rawPts = coordsLngLat.map(([lng, lat]) => {
-      const prohibName = isNearLineSet(lat, lng, prohibitedIndex, 38);
+    // Pass 1: flag vertices aligned with prohibited lines (<= 22 m and |Δángulo| < 35° or > 145°) + base zone/corridor info
+    const nPts = coordsLngLat.length;
+    const rawPts = coordsLngLat.map(([lng, lat], idx) => {
+      const prevIdx = Math.max(0, idx - 1);
+      const nextIdx = Math.min(nPts - 1, idx + 1);
+      const routeBearing = computeBearingDeg(
+        [coordsLngLat[prevIdx][1], coordsLngLat[prevIdx][0]],
+        [coordsLngLat[nextIdx][1], coordsLngLat[nextIdx][0]]
+      );
+      const hit = findNearLineWithBearing(lat, lng, prohibitedIndex, 22);
+      let isAligned = false;
+      if (hit) {
+        const angleDiff = Math.abs(shortestAngleDelta(routeBearing, hit.segBearing));
+        isAligned = angleDiff < 35 || angleDiff > 145;
+      }
       const baseInfo = classifyBaseStatus(lat, lng, vehicle, timeSlot);
-      return { lng, lat, nearProhibited: Boolean(prohibName), prohibName, info: baseInfo };
+      return {
+        lng,
+        lat,
+        nearProhibited: isAligned,
+        prohibName: isAligned ? hit.name : null,
+        info: baseInfo
+      };
     });
 
     // Pass 2: only mark as 'prohibited' when circulating along the road (>= PROHIBITED_RUN_MIN_M)
@@ -1187,7 +1245,19 @@
   function buildRouteOption(analyzed, key, label, vehicle, dest, timeSlot) {
     const destRule = evaluateAccess(vehicle, dest, timeSlot);
     const hasProhibited = analyzed.prohibitedM > 0 || (dest && dest.zone === 'prohibido');
-    const hasTolerance = analyzed.toleranceM > 0 || Boolean(destRule && destRule.cta);
+
+    const endPt = analyzed.coordsLngLat.length
+      ? analyzed.coordsLngLat[analyzed.coordsLngLat.length - 1]
+      : (dest ? [dest.lng, dest.lat] : null);
+    const destOnPreferred = dest && endPt && isNearPreferredRoad(endPt[1], endPt[0], dest.zone, 55);
+    const preferredOnlyZone = Boolean(
+      dest && (
+        (dest.zone === 'zona-c' && vehicle.tier === 'pesado') ||
+        (dest.zone === 'exclusion' && vehicle.tier === 'c11' && timeSlot === 'peak')
+      )
+    );
+    const destCtaRequired = Boolean(destRule && destRule.cta) && !(preferredOnlyZone && analyzed.toleranceM === 0 && analyzed.prohibitedM === 0 && destOnPreferred);
+    const hasTolerance = analyzed.toleranceM > 0 || destCtaRequired;
     const requiresTolerance = hasProhibited || hasTolerance;
 
     let firstRestriction = analyzed.firstRestriction;
@@ -1202,9 +1272,13 @@
     }
 
     const eta = formatEta(analyzed.duration);
-    const badgeText = requiresTolerance ? 'Requiere Tolerancia' : 'Habilitada';
+    const badgeText = hasProhibited
+      ? 'Vía Prohibida'
+      : requiresTolerance
+      ? 'Requiere Tolerancia'
+      : 'Habilitada';
     const noteText = hasProhibited
-      ? 'Pisa vía prohibida (Rambla / 18 de Julio)'
+      ? 'Prohibido circular por Rambla / 18 de Julio · Usar calle paralela'
       : requiresTolerance
       ? `Requiere Solicitud de Tolerancia (${dest ? dest.zoneLabel : 'zona restringida'})`
       : '';
@@ -1978,8 +2052,8 @@
     const optionsHtml = state.routeOptions
       .map((opt) => {
         const isSel = opt.key === state.selectedRouteKey;
-        const kindCls = opt.requiresTolerance ? 'opt-restricted' : 'opt-allowed';
-        const tagCls = opt.requiresTolerance ? 'rt-restricted' : 'rt-allowed';
+        const kindCls = opt.hasProhibited ? 'opt-prohibited' : opt.requiresTolerance ? 'opt-restricted' : 'opt-allowed';
+        const tagCls = opt.hasProhibited ? 'rt-prohibited' : opt.requiresTolerance ? 'rt-restricted' : 'rt-allowed';
         return `
           <button type="button" class="route-opt-card ${kindCls} ${isSel ? 'selected' : ''}" data-route-key="${opt.key}" aria-pressed="${isSel}">
             <div class="roc-top"><span class="roc-tag ${tagCls}">${opt.badgeText}</span></div>
@@ -1999,8 +2073,10 @@
       ? `${d.address} · Tramo restringido: ${fr.street} (${fr.zoneLabel})`
       : `${d.address} (${d.zoneLabel})`;
 
+    const alertLvl = selOpt.hasProhibited ? 'danger' : selOpt.requiresTolerance ? 'warning' : 'success';
+
     slot.innerHTML = `
-      <div class="route-alert lvl-${selOpt.requiresTolerance ? 'warning' : 'success'}">
+      <div class="route-alert lvl-${alertLvl}">
         <div class="${gridCls}" role="group" aria-label="Comparar rutas">${optionsHtml}</div>
         <div class="ra-actions">
           ${

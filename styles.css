@@ -1043,6 +1043,12 @@ html, body {
   box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.16);
 }
 
+.route-opt-card.selected.opt-prohibited {
+  border-color: var(--red);
+  background: #FEF2F2;
+  box-shadow: 0 0 0 2px rgba(217, 48, 37, 0.16);
+}
+
 .roc-top {
   display: flex;
   align-items: center;
@@ -1060,6 +1066,7 @@ html, body {
 
 .rt-allowed { background: #DCFCE7; color: #15803D; }
 .rt-restricted { background: #FFEDD5; color: #C2410C; }
+.rt-prohibited { background: #FEE2E2; color: #B91C1C; }
 
 .roc-title {
   font-size: 11.5px;
