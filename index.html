@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0046D5" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="MVD Cargas" />
+  <title>MVD Cargas — Intendencia de Montevideo</title>
+  <link rel="icon" type="image/jpeg" href="logo-im.jpg" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="styles.css?v=5" />
+</head>
+<body>
+  <div class="stage">
+    <div class="app-frame" role="application" aria-label="Aplicación móvil MVD Cargas">
+      <!-- Top Bar (Cómo Ir exact layout without STM logo) -->
+      <header class="app-header">
+        <div class="header-left">
+          <img src="logo-im.jpg" alt="Intendencia de Montevideo" class="app-logo" />
+        </div>
+
+        <span class="header-center-title">MVD Cargas</span>
+
+        <button
+          type="button"
+          id="headerMenuBtn"
+          class="hamburger-btn"
+          aria-label="Abrir menú"
+          aria-expanded="false"
+          aria-controls="headerMenu"
+        >
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="6.5" x2="20" y2="6.5"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17.5" x2="20" y2="17.5"></line>
+          </svg>
+        </button>
+      </header>
+
+      <!-- Minimalist dropdown menu triggered by hamburger button -->
+      <div id="headerMenu" class="header-menu hidden" role="menu" aria-label="Menú principal">
+        <button type="button" id="activeVehicleBtn" class="hm-vehicle-row" role="menuitem">
+          <span class="hm-v-label">Camión activo</span>
+          <span class="hm-v-val"><strong id="hdrVehicleCode">T12-S3</strong> · <span id="hdrVehicleWeight">45 t</span></span>
+        </button>
+        <button type="button" class="hm-item" data-menu-tab="mapa" role="menuitem">Mapa</button>
+        <button type="button" class="hm-item" data-menu-tab="tolerancia" role="menuitem">Tolerancia</button>
+        <button type="button" class="hm-item" data-menu-tab="tramites" role="menuitem">Mis Trámites</button>
+        <button type="button" class="hm-item" data-menu-tab="camion" role="menuitem">Mi Camión</button>
+        <a
+          href="https://montevideo.gub.uy/transportedecarga"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="hm-item hm-link"
+          role="menuitem"
+        >Normativa oficial IM ↗</a>
+      </div>
+
+      <!-- Main Area -->
+      <main class="app-main">
+        <!-- TAB 1: MAPA (Full-bleed map + docked IM blue search band) -->
+        <section id="tab-mapa" class="tab-panel map-panel active" role="tabpanel" aria-labelledby="nav-mapa">
+          <div class="map-viewport">
+            <!-- Real native 3D Montevideo map powered by MapLibre GL JS + OpenFreeMap -->
+            <div id="mvdMap" class="map-host" aria-label="Mapa 3D de Montevideo con zonificación de cargas"></div>
+
+            <!-- Floating top-left controls: Basemap Switcher + Manual Origin -->
+            <div class="map-top-left">
+              <div id="basemapToggle" class="basemap-toggle" role="group" aria-label="Estilo de mapa">
+                <button type="button" class="bm-btn active" data-basemap="gray" aria-pressed="true">Claro</button>
+                <button type="button" class="bm-btn" data-basemap="streets" aria-pressed="false">Calles</button>
+              </div>
+              <button type="button" id="originModeBtn" class="origin-pill-btn" aria-pressed="false" title="Fijar origen tocando el mapa">
+                Origen
+              </button>
+            </div>
+
+            <!-- Unobtrusive status toast (e.g. GPS / origin pick mode) -->
+            <div id="mapToast" class="map-toast hidden" role="status" aria-live="polite"></div>
+
+            <!-- Toggleable Legend Popover -->
+            <div id="legendPopover" class="legend-popover hidden" role="region" aria-label="Leyenda de colores">
+              <div class="legend-pop-title">
+                <span>Leyenda de zonas</span>
+                <button type="button" id="legendCloseBtn" class="legend-close" aria-label="Cerrar leyenda">✕</button>
+              </div>
+              <div class="legend-row"><span class="sw sw-blue"></span><span>Rutas / Corredores y Anillo 102</span></div>
+              <div class="legend-row"><span class="sw sw-purple"></span><span>Zona C · Periferia (vías magenta)</span></div>
+              <div class="legend-row"><span class="sw sw-sky"></span><span>Zona B · Libre C11 y C12 (vías gris)</span></div>
+              <div class="legend-row"><span class="sw sw-amber"></span><span>Zona A · Franja sur (vías naranja)</span></div>
+              <div class="legend-row"><span class="sw sw-red"></span><span>18 de Julio, Rambla y Exclusión Céntrica</span></div>
+            </div>
+
+            <!-- Floating right-side controls stack (Info + Zoom + GPS Reticle) -->
+            <div class="map-fab-stack">
+              <button
+                type="button"
+                id="legendToggleBtn"
+                class="map-fab fab-info"
+                aria-label="Mostrar u ocultar leyenda"
+                aria-expanded="false"
+                title="Leyenda del mapa"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <line x1="12" y1="11" x2="12" y2="16"></line>
+                  <circle cx="12" cy="8" r="0.8" fill="currentColor"></circle>
+                </svg>
+              </button>
+              <div class="zoom-group" role="group" aria-label="Controles de zoom">
+                <button type="button" id="zoomInBtn" class="map-fab fab-top" aria-label="Acercar">+</button>
+                <button type="button" id="zoomOutBtn" class="map-fab fab-bottom" aria-label="Alejar">−</button>
+              </div>
+              <button type="button" id="locateBtn" class="map-fab fab-locate" aria-label="Centrar mapa" title="Centrar mapa">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="7"></circle>
+                  <circle cx="12" cy="12" r="2.2" fill="currentColor"></circle>
+                  <line x1="12" y1="2" x2="12" y2="5"></line>
+                  <line x1="12" y1="19" x2="12" y2="22"></line>
+                  <line x1="2" y1="12" x2="5" y2="12"></line>
+                  <line x1="19" y1="12" x2="22" y2="12"></line>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Compact 1-line color strip (always unobtrusively visible) -->
+            <div class="legend-strip" aria-hidden="true">
+              <span><i class="dot dot-blue"></i>Rutas</span>
+              <span><i class="dot dot-purple"></i>Zona C</span>
+              <span><i class="dot dot-sky"></i>Zona B</span>
+              <span><i class="dot dot-amber"></i>Zona A</span>
+              <span><i class="dot dot-red"></i>Prohib.</span>
+            </div>
+
+            <!-- Live Navigation Top Maneuver Banner (Waze flush-top dark style) -->
+            <div id="navTopBanner" class="nav-top-banner hidden" role="status" aria-live="polite">
+              <div class="ntb-arrow" id="navArrowIcon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5"></line>
+                  <polyline points="5 12 12 5 19 12"></polyline>
+                </svg>
+              </div>
+              <div class="ntb-text">
+                <div class="ntb-dist" id="navDistVal">200 m</div>
+                <div class="ntb-street" id="navStreetVal">Seguí recto por vía preferente</div>
+              </div>
+            </div>
+
+            <!-- Floating circular navigation controls (right column) -->
+            <div id="navSideControls" class="nav-side-controls hidden">
+              <button type="button" id="overviewRouteBtn" class="nav-round-btn" aria-label="Ver todo el camino" title="Ver todo el camino">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="6" cy="18" r="2.5"></circle>
+                  <circle cx="18" cy="6" r="2.5"></circle>
+                  <path d="M8.5 18h5a3.5 3.5 0 0 0 0-7h-3a3.5 3.5 0 0 1 0-7H15.5"></path>
+                </svg>
+              </button>
+              <button type="button" id="recenterNavBtn" class="nav-round-btn" aria-label="Centrar en el camión" title="Centrar en el camión">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="6"></circle>
+                  <circle cx="12" cy="12" r="2" fill="currentColor"></circle>
+                  <line x1="12" y1="2" x2="12" y2="5.5"></line>
+                  <line x1="12" y1="18.5" x2="12" y2="22"></line>
+                  <line x1="2" y1="12" x2="5.5" y2="12"></line>
+                  <line x1="18.5" y1="12" x2="22" y2="12"></line>
+                </svg>
+              </button>
+              <button type="button" id="toggle3dBtn" class="nav-round-btn active" aria-pressed="true" title="Modo actual: 3D (tocar para cambiar a 2D)">3D</button>
+              <button type="button" id="toggleMarkerBtn" class="nav-round-btn" aria-label="Alternar ícono Camión o Flecha" title="Camión / Flecha">🚛</button>
+            </div>
+
+            <!-- Circular black speedometer (nav mode only) -->
+            <div id="navSpeedo" class="nav-speedo hidden" aria-label="Velocímetro">
+              <strong id="navSpeedVal">0</strong>
+              <span>km/h</span>
+            </div>
+
+            <!-- Live Navigation Flush Bottom HUD (Waze style) -->
+            <div id="navBottomHud" class="nav-bottom-hud hidden" aria-label="Controles de navegación">
+              <div class="nbh-left">
+                <strong id="navEtaVal">--:--</strong>
+                <span id="navSubMetrics">-- min • -- km</span>
+              </div>
+              <div class="nbh-actions">
+                <button type="button" id="simSpeedBtn" class="btn nbh-mult" title="Velocidad de simulación">1x</button>
+                <button type="button" id="simAdvanceBtn" class="btn btn-primary nbh-sim">Simular</button>
+                <button type="button" id="exitNavBtn" class="btn nbh-exit">Salir</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Docked IM Blue Bottom Sheet (Cómo Ir style) -->
+          <div class="search-sheet">
+            <div id="searchResults" class="search-dropdown hidden" role="listbox" aria-label="Sugerencias de destino"></div>
+
+            <div class="search-field">
+              <svg class="sf-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+              </svg>
+              <input
+                type="text"
+                id="destinationSearch"
+                class="sf-input"
+                placeholder="¿A dónde vas?"
+                aria-label="Buscar destino"
+                autocomplete="off"
+              />
+              <button type="button" id="clearSearchBtn" class="sf-clear hidden" aria-label="Limpiar destino">×</button>
+            </div>
+
+            <!-- Time window selector (IM 19/03/2026 rules) -->
+            <div class="time-toggle" role="group" aria-label="Franja horaria">
+              <button type="button" class="tt-btn active" data-slot="peak" aria-pressed="true">11:00 a 20:00 h (hábil)</button>
+              <button type="button" class="tt-btn" data-slot="offpeak" aria-pressed="false">20:00 a 11:00 h</button>
+            </div>
+
+            <!-- Glanceable single alert card for drivers -->
+            <div id="routeAlertSlot" class="route-alert-slot" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <!-- TAB 2: TOLERANCIA (Minimal clean page) -->
+        <section id="tab-tolerancia" class="tab-panel page-panel" role="tabpanel" aria-labelledby="nav-tolerancia" hidden>
+          <div class="page-section">
+            <h2 class="page-title">Tolerancia</h2>
+            <p class="page-lead">
+              Ingresar fuera de rutas preferentes o en zonas restringidas requiere permiso de la Intendencia de Montevideo.
+            </p>
+            <a
+              href="https://solicitudes.montevideo.gub.uy/node/195"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-primary btn-lg btn-block"
+            >
+              <span>Ir al formulario oficial de la IM</span>
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
+              </svg>
+            </a>
+            <p class="official-ref">
+              Recordá: Rambla Naciones Unidas y Av. 18 de Julio tienen prohibida la circulación de vehículos de carga.<br />
+              Normativa oficial (act. 19/03/2026):
+              <a href="https://montevideo.gub.uy/transportedecarga" target="_blank" rel="noopener noreferrer">montevideo.gub.uy/transportedecarga</a>
+            </p>
+          </div>
+
+          <hr class="hairline" />
+
+          <div class="page-section">
+            <div class="section-row">
+              <h3 class="section-title">Vista previa · Solicitud rápida</h3>
+              <span class="mini-tag">Futuro</span>
+            </div>
+
+            <form id="toleranceForm" class="clean-form" novalidate>
+              <div class="field">
+                <label for="tolPlate">Matrícula</label>
+                <input type="text" id="tolPlate" class="input plate-text" placeholder="STP 4821" maxlength="12" required />
+              </div>
+
+              <div class="field">
+                <label for="tolAddress">Dirección</label>
+                <input type="text" id="tolAddress" class="input" placeholder="Ej: Av. Brasil 2650, Pocitos" required />
+              </div>
+
+              <div class="field">
+                <label for="tolSchedule">Horario</label>
+                <select id="tolSchedule" class="input" required>
+                  <option value="07:00 – 11:00">07:00 – 11:00 h</option>
+                  <option value="11:00 – 15:00" selected>11:00 – 15:00 h</option>
+                  <option value="15:00 – 20:00">15:00 – 20:00 h</option>
+                  <option value="20:00 – 06:00">20:00 – 06:00 h</option>
+                </select>
+              </div>
+
+              <button type="submit" class="btn btn-outline btn-lg btn-block">
+                Simular solicitud
+              </button>
+            </form>
+
+            <div id="tolConfirmation" class="inline-confirm hidden" role="status" aria-live="polite">
+              <span id="tolConfirmText">Solicitud agregada en Mis Trámites.</span>
+              <button type="button" id="goToTramitesBtn" class="text-link">Ver</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: MIS TRÁMITES (Flat minimalist list) -->
+        <section id="tab-tramites" class="tab-panel page-panel" role="tabpanel" aria-labelledby="nav-tramites" hidden>
+          <div class="page-section pb-0">
+            <h2 class="page-title">Mis Trámites</h2>
+            <div class="filter-strip" role="tablist" aria-label="Filtrar por estado">
+              <button type="button" class="ftab active" data-filter="all">Todos (<span id="countAll">3</span>)</button>
+              <button type="button" class="ftab" data-filter="aprobada">Aprobada (<span id="countAprobada">1</span>)</button>
+              <button type="button" class="ftab" data-filter="revision">En revisión (<span id="countRevision">1</span>)</button>
+              <button type="button" class="ftab" data-filter="rechazada">Rechazada (<span id="countRechazada">1</span>)</button>
+            </div>
+          </div>
+
+          <div id="tramitesList" class="flat-list"></div>
+        </section>
+
+        <!-- TAB 4: MI CAMIÓN (Clean selector + compact dimensions) -->
+        <section id="tab-camion" class="tab-panel page-panel" role="tabpanel" aria-labelledby="nav-camion" hidden>
+          <div class="page-section pb-0">
+            <h2 class="page-title">Mi Camión</h2>
+
+            <div class="field mt-12">
+              <label for="truckPlateInput">Matrícula</label>
+              <div class="plate-row">
+                <span class="plate-prefix">UY</span>
+                <input
+                  type="text"
+                  id="truckPlateInput"
+                  class="plate-input"
+                  value="STP 4821"
+                  maxlength="12"
+                  placeholder="ABC 1234"
+                />
+              </div>
+            </div>
+
+            <!-- Compact Dimensions Strip -->
+            <div class="dim-strip" aria-label="Dimensiones máximas permitidas">
+              <svg class="dim-icon" viewBox="0 0 48 48" width="40" height="40" aria-hidden="true">
+                <rect x="11" y="9" width="26" height="26" rx="3" fill="#E8F1FA" stroke="#004B87" stroke-width="2" />
+                <rect x="15" y="13" width="18" height="9" rx="1.5" fill="#004B87" fill-opacity="0.2" />
+                <rect x="13" y="35" width="7" height="7" rx="1.5" fill="#004B87" />
+                <rect x="28" y="35" width="7" height="7" rx="1.5" fill="#004B87" />
+                <line x1="5" y1="9" x2="5" y2="41" stroke="#004B87" stroke-width="1.8" />
+                <line x1="11" y1="45" x2="37" y2="45" stroke="#004B87" stroke-width="1.8" />
+              </svg>
+              <div class="dim-cols">
+                <div><span>Alto máx.</span><strong>4,10 m</strong></div>
+                <div><span>Ancho máx.</span><strong>2,60 m</strong></div>
+                <div><span>Largo máx.</span><strong id="dimMaxLength">18,60 m</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <hr class="hairline" />
+
+          <div class="page-section pt-12">
+            <div class="field mt-12">
+              <label>Ícono en navegación</label>
+              <div id="camionMarkerToggle" class="marker-toggle-row" role="group" aria-label="Estilo de marcador en navegación">
+                <button type="button" class="mt-btn active" data-marker="truck" aria-pressed="true">Camión</button>
+                <button type="button" class="mt-btn" data-marker="arrow" aria-pressed="false">Flecha clásica</button>
+              </div>
+            </div>
+
+            <h3 class="section-title mb-8 mt-12">Tipo de vehículo (DNT / MTOP)</h3>
+            <div id="vehicleList" class="vehicle-list" role="radiogroup" aria-label="Clasificación DNT/MTOP"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Navigation Bar (4 Calm Tabs, white surface, IM blue active) -->
+      <nav class="bottom-nav" role="tablist" aria-label="Navegación principal">
+        <button type="button" id="nav-mapa" class="nav-btn active" role="tab" aria-selected="true" aria-controls="tab-mapa" data-tab="mapa">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
+            <line x1="9" y1="3" x2="9" y2="18"></line>
+            <line x1="15" y1="6" x2="15" y2="21"></line>
+          </svg>
+          <span>Mapa</span>
+        </button>
+
+        <button type="button" id="nav-tolerancia" class="nav-btn" role="tab" aria-selected="false" aria-controls="tab-tolerancia" data-tab="tolerancia">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2L4 5v6c0 5.5 3.4 9.7 8 11 4.6-1.3 8-5.5 8-11V5l-8-3z"></path>
+            <polyline points="9 12 11 14 15 10"></polyline>
+          </svg>
+          <span>Tolerancia</span>
+        </button>
+
+        <button type="button" id="nav-tramites" class="nav-btn" role="tab" aria-selected="false" aria-controls="tab-tramites" data-tab="tramites">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
+            <rect x="9" y="3" width="6" height="4" rx="1"></rect>
+            <line x1="9" y1="12" x2="15" y2="12"></line>
+            <line x1="9" y1="16" x2="13" y2="16"></line>
+          </svg>
+          <span>Mis Trámites</span>
+        </button>
+
+        <button type="button" id="nav-camion" class="nav-btn" role="tab" aria-selected="false" aria-controls="tab-camion" data-tab="camion">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1" y="6" width="14" height="10" rx="1.8"></rect>
+            <path d="M15 9h4l4 4v3h-8V9z"></path>
+            <circle cx="6" cy="18" r="2.2"></circle>
+            <circle cx="18" cy="18" r="2.2"></circle>
+          </svg>
+          <span>Mi Camión</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="console.error('Error al cargar maplibre-gl@4.7.1 desde jsDelivr')"></script>
+  <script src="zonas-data.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch((err) => {
+          console.warn('No se pudo registrar sw.js:', err);
+        });
+      });
+    }
+  </script>
+</body>
+</html>
