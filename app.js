@@ -886,6 +886,7 @@
         state.pickingOrigin = false;
         $('originModeBtn').classList.remove('active');
         $('originModeBtn').setAttribute('aria-pressed', 'false');
+        syncOriginInput();
         renderOriginMarker();
         showToast('Origen fijado manualmente');
         if (getDestination()) computeAndDrawRoute(true);
@@ -1023,6 +1024,7 @@
           state.pickingOrigin = false;
           $('originModeBtn').classList.remove('active');
           $('originModeBtn').setAttribute('aria-pressed', 'false');
+          syncOriginInput();
           renderOriginMarker();
           showToast(`Origen fijado: ${d.name}`);
           if (getDestination()) computeAndDrawRoute(true);
@@ -1892,6 +1894,7 @@
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         state.origin = { lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Mi ubicación GPS', isLiveGps: true };
+        syncOriginInput();
         renderOriginMarker();
         flyToOrigin(state.navigating ? 17.5 : 15);
         showToast('Ubicación GPS activa');
@@ -1899,6 +1902,7 @@
       },
       () => {
         state.origin = { ...TRES_CRUCES_ORIGIN };
+        syncOriginInput();
         renderOriginMarker();
         showToast('Sin GPS · Origen: Tres Cruces');
         flyToOrigin(15);
@@ -2048,12 +2052,72 @@
     computeAndDrawRoute(fly);
   }
 
+  function syncOriginInput() {
+    const originInput = $('originSearch');
+    if (!originInput) return;
+    if (state.origin.isLiveGps) {
+      originInput.value = 'Tu ubicación actual';
+    } else {
+      originInput.value = state.origin.label || 'Tu ubicación actual';
+    }
+  }
+
+  function swapOriginAndDestination() {
+    const dest = getDestination();
+    if (!dest) {
+      showToast('Elegí un destino para invertir');
+      return;
+    }
+    const prevOrigin = { ...state.origin };
+    const prevDest = { ...dest };
+
+    state.origin = {
+      lat: prevDest.lat,
+      lng: prevDest.lng,
+      label: prevDest.name,
+      isLiveGps: false
+    };
+
+    const matchedDest = DESTINATIONS.find((d) => norm(d.name) === norm(prevOrigin.label));
+    if (matchedDest) {
+      state.customSelection = null;
+      state.selectedDestId = matchedDest.id;
+    } else {
+      const z = detectZoneAt(prevOrigin.lat, prevOrigin.lng);
+      state.selectedDestId = null;
+      state.customSelection = {
+        id: 'custom-swap',
+        name: prevOrigin.label || 'Punto anterior',
+        address: prevOrigin.label || 'Montevideo',
+        zone: z.zone,
+        zoneLabel: z.zoneLabel,
+        lat: prevOrigin.lat,
+        lng: prevOrigin.lng
+      };
+    }
+
+    const nextDest = getDestination();
+    syncOriginInput();
+    $('destinationSearch').value = nextDest.name;
+    $('clearSearchBtn').classList.remove('hidden');
+    $('tolAddress').value = nextDest.address;
+    $('searchResults').classList.add('hidden');
+    closeActivePopup();
+    renderOriginMarker();
+    renderDestinationMarkers();
+    renderAlert();
+    computeAndDrawRoute(true);
+  }
+
   function setupSearch() {
+    const originInput = $('originSearch');
     const input = $('destinationSearch');
     const clearBtn = $('clearSearchBtn');
+    const swapBtn = $('swapRouteBtn');
     const dd = $('searchResults');
+    let activeField = 'dest';
 
-    function showList(q) {
+    function renderDestList(q) {
       const n = norm(q);
       const hits = n
         ? DESTINATIONS.filter((d) => norm(d.name).includes(n) || norm(d.address).includes(n) || norm(d.zoneLabel).includes(n))
@@ -2071,10 +2135,91 @@
       dd.classList.remove('hidden');
     }
 
-    input.addEventListener('focus', () => showList(''));
+    function renderOriginList(q) {
+      const n = norm(q);
+      const hits = n
+        ? DESTINATIONS.filter((d) => norm(d.name).includes(n) || norm(d.address).includes(n) || norm(d.zoneLabel).includes(n))
+        : DESTINATIONS;
+      const quickActions = `
+        <button type="button" class="dd-item dd-item-action" data-origin-action="gps" role="option">
+          <span><span class="dd-name">Tu ubicación actual (GPS)</span><span class="dd-sub">Usar posición del dispositivo</span></span>
+        </button>
+        <button type="button" class="dd-item dd-item-action" data-origin-action="pick" role="option">
+          <span><span class="dd-name">Elegir punto en el mapa</span><span class="dd-sub">Tocá el mapa para fijar el origen</span></span>
+        </button>`;
+      const listHtml = hits.length
+        ? hits.map((d) => `
+            <button type="button" class="dd-item" data-origin-id="${d.id}" role="option">
+              <span><span class="dd-name">${d.name}</span><span class="dd-sub">${d.address}</span></span>
+              <span class="dd-tag dt-${d.zone}">${d.zoneLabel}</span>
+            </button>`).join('')
+        : `<div class="dd-item"><span class="dd-sub">Sin coincidencias simuladas</span></div>`;
+      dd.innerHTML = quickActions + listHtml;
+
+      const gpsBtn = dd.querySelector('[data-origin-action="gps"]');
+      if (gpsBtn) {
+        gpsBtn.addEventListener('click', () => {
+          state.pickingOrigin = false;
+          $('originModeBtn').classList.remove('active');
+          $('originModeBtn').setAttribute('aria-pressed', 'false');
+          dd.classList.add('hidden');
+          requestLiveGps();
+        });
+      }
+      const pickBtn = dd.querySelector('[data-origin-action="pick"]');
+      if (pickBtn) {
+        pickBtn.addEventListener('click', () => {
+          state.pickingOrigin = true;
+          $('originModeBtn').classList.add('active');
+          $('originModeBtn').setAttribute('aria-pressed', 'true');
+          dd.classList.add('hidden');
+          showToast('Tocá el mapa para fijar tu origen', 0);
+        });
+      }
+      dd.querySelectorAll('.dd-item[data-origin-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const d = DESTINATIONS.find((x) => x.id === btn.dataset.originId);
+          if (!d) return;
+          state.origin = { lat: d.lat, lng: d.lng, label: d.name, isLiveGps: false };
+          state.pickingOrigin = false;
+          $('originModeBtn').classList.remove('active');
+          $('originModeBtn').setAttribute('aria-pressed', 'false');
+          syncOriginInput();
+          dd.classList.add('hidden');
+          renderOriginMarker();
+          if (getDestination()) computeAndDrawRoute(true);
+        });
+      });
+      dd.classList.remove('hidden');
+    }
+
+    if (originInput) {
+      originInput.addEventListener('focus', () => {
+        activeField = 'origin';
+        originInput.select();
+        renderOriginList('');
+      });
+      originInput.addEventListener('input', () => {
+        activeField = 'origin';
+        renderOriginList(originInput.value);
+      });
+      originInput.addEventListener('blur', () => {
+        setTimeout(() => {
+          if (activeField !== 'origin' || dd.classList.contains('hidden')) {
+            if (!originInput.value.trim()) syncOriginInput();
+          }
+        }, 120);
+      });
+    }
+
+    input.addEventListener('focus', () => {
+      activeField = 'dest';
+      renderDestList('');
+    });
     input.addEventListener('input', () => {
+      activeField = 'dest';
       clearBtn.classList.toggle('hidden', !input.value);
-      showList(input.value);
+      renderDestList(input.value);
     });
     clearBtn.addEventListener('click', () => {
       input.value = '';
@@ -2088,6 +2233,9 @@
       renderDestinationMarkers();
       renderAlert();
     });
+    if (swapBtn) {
+      swapBtn.addEventListener('click', swapOriginAndDestination);
+    }
     document.addEventListener('click', (e) => {
       if (!e.target.closest('.search-sheet')) dd.classList.add('hidden');
     });
@@ -2253,6 +2401,7 @@
       state.pickingOrigin = !state.pickingOrigin;
       $('originModeBtn').classList.toggle('active', state.pickingOrigin);
       $('originModeBtn').setAttribute('aria-pressed', String(state.pickingOrigin));
+      $('searchResults').classList.add('hidden');
       if (state.pickingOrigin) showToast('Tocá el mapa para fijar tu origen', 0);
       else $('mapToast').classList.add('hidden');
     });
@@ -2342,6 +2491,7 @@
     syncZonePolygonsFromData();
     initMapLibre();
     setupSearch();
+    syncOriginInput();
     renderVehicles();
     syncVehicleUi();
     renderTramites();

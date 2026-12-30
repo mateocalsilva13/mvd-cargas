@@ -296,25 +296,6 @@ html, body {
   gap: 2px;
 }
 
-.origin-pill-btn {
-  border: 1px solid rgba(0, 42, 78, 0.12);
-  background: #FFFFFF;
-  color: var(--im-blue);
-  font-size: 12px;
-  font-weight: 700;
-  padding: 7px 11px;
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-fab);
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.origin-pill-btn.active {
-  background: #1A73E8;
-  color: #FFFFFF;
-  border-color: #1A73E8;
-}
-
 .map-toast {
   position: absolute;
   top: 56px;
@@ -676,28 +657,59 @@ html, body {
 /* Docked IM Blue Bottom Sheet (Cómo Ir style) */
 .search-sheet {
   background: var(--im-blue);
-  padding: 12px 14px 14px;
+  padding: 10px 12px 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   position: relative;
   flex-shrink: 0;
   z-index: 650;
 }
 
-.search-field {
+.route-inputs-card {
   background: #FFFFFF;
   border-radius: var(--radius);
-  min-height: 50px;
-  padding: 0 12px;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  overflow: hidden;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 
-.sf-icon {
-  color: var(--im-blue);
+.route-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.route-row {
+  min-height: 40px;
+  padding: 0 6px 0 11px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.route-divider {
+  height: 1px;
+  background: var(--divider);
+  margin: 0 6px 0 29px;
+}
+
+.rf-dot-origin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #1A73E8;
+  border: 2px solid #BFDBFE;
+  flex-shrink: 0;
+}
+
+.rf-pin-dest {
+  color: #EA580C;
+  width: 14px;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
 }
 
@@ -705,7 +717,7 @@ html, body {
   flex: 1;
   border: none;
   outline: none;
-  font-size: 15.5px;
+  font-size: 14.5px;
   color: var(--text);
   background: transparent;
   font-family: inherit;
@@ -716,14 +728,53 @@ html, body {
   color: var(--text-muted);
 }
 
+.rf-pick-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--im-blue);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rf-pick-btn:active {
+  background: var(--im-blue-soft);
+}
+
+.rf-pick-btn.active {
+  background: #1A73E8;
+  color: #FFFFFF;
+}
+
+.rf-swap-btn {
+  width: 38px;
+  border: none;
+  border-left: 1px solid var(--divider);
+  background: #F8FAFC;
+  color: var(--im-blue);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rf-swap-btn:active {
+  background: var(--im-blue-soft);
+}
+
 .sf-clear {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1;
   cursor: pointer;
-  padding: 4px;
+  padding: 4px 6px;
+  flex-shrink: 0;
 }
 
 /* Search dropdown opens UPWARD above the blue sheet */
@@ -794,18 +845,26 @@ html, body {
 .dt-exclusion,
 .dt-prohibido { background: #FEE2E2; color: #DC2626; }
 
+.dd-item-action {
+  background: #F8FAFC;
+}
+
+.dd-item-action .dd-name {
+  color: var(--im-blue);
+}
+
 /* Time window toggle inside the IM blue sheet */
 .time-toggle {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   background: rgba(255, 255, 255, 0.14);
-  padding: 4px;
+  padding: 3px;
   border-radius: var(--radius);
 }
 
 .tt-btn {
-  min-height: 36px;
+  min-height: 33px;
   border: none;
   border-radius: 6px;
   background: transparent;

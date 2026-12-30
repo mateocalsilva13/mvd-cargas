@@ -68,15 +68,12 @@
             <!-- Real native 3D Montevideo map powered by MapLibre GL JS + OpenFreeMap -->
             <div id="mvdMap" class="map-host" aria-label="Mapa 3D de Montevideo con zonificación de cargas"></div>
 
-            <!-- Floating top-left controls: Basemap Switcher + Manual Origin -->
+            <!-- Floating top-left controls: Basemap Switcher -->
             <div class="map-top-left">
               <div id="basemapToggle" class="basemap-toggle" role="group" aria-label="Estilo de mapa">
                 <button type="button" class="bm-btn active" data-basemap="gray" aria-pressed="true">Claro</button>
                 <button type="button" class="bm-btn" data-basemap="streets" aria-pressed="false">Calles</button>
               </div>
-              <button type="button" id="originModeBtn" class="origin-pill-btn" aria-pressed="false" title="Fijar origen tocando el mapa">
-                Origen
-              </button>
             </div>
 
             <!-- Unobtrusive status toast (e.g. GPS / origin pick mode) -->
@@ -197,20 +194,68 @@
           <div class="search-sheet">
             <div id="searchResults" class="search-dropdown hidden" role="listbox" aria-label="Sugerencias de destino"></div>
 
-            <div class="search-field">
-              <svg class="sf-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7"></circle>
-                <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
-              </svg>
-              <input
-                type="text"
-                id="destinationSearch"
-                class="sf-input"
-                placeholder="¿A dónde vas?"
-                aria-label="Buscar destino"
-                autocomplete="off"
-              />
-              <button type="button" id="clearSearchBtn" class="sf-clear hidden" aria-label="Limpiar destino">×</button>
+            <div class="route-inputs-card">
+              <div class="route-fields">
+                <div class="route-row route-row-origin">
+                  <span class="rf-dot rf-dot-origin" aria-hidden="true"></span>
+                  <input
+                    type="text"
+                    id="originSearch"
+                    class="sf-input"
+                    placeholder="Tu ubicación actual"
+                    aria-label="Origen"
+                    autocomplete="off"
+                  />
+                  <button
+                    type="button"
+                    id="originModeBtn"
+                    class="rf-pick-btn"
+                    aria-pressed="false"
+                    aria-label="Elegir origen en el mapa"
+                    title="Fijar origen tocando el mapa"
+                  >
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="6"></circle>
+                      <circle cx="12" cy="12" r="2" fill="currentColor"></circle>
+                      <line x1="12" y1="2" x2="12" y2="5"></line>
+                      <line x1="12" y1="19" x2="12" y2="22"></line>
+                      <line x1="2" y1="12" x2="5" y2="12"></line>
+                      <line x1="19" y1="12" x2="22" y2="12"></line>
+                    </svg>
+                  </button>
+                </div>
+                <div class="route-divider" aria-hidden="true"></div>
+                <div class="route-row route-row-dest">
+                  <span class="rf-pin-dest" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                      <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+                    </svg>
+                  </span>
+                  <input
+                    type="text"
+                    id="destinationSearch"
+                    class="sf-input"
+                    placeholder="¿A dónde vas?"
+                    aria-label="Buscar destino"
+                    autocomplete="off"
+                  />
+                  <button type="button" id="clearSearchBtn" class="sf-clear hidden" aria-label="Limpiar destino">×</button>
+                </div>
+              </div>
+              <button
+                type="button"
+                id="swapRouteBtn"
+                class="rf-swap-btn"
+                aria-label="Invertir origen y destino"
+                title="Invertir origen y destino"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="7 16 7 4"></polyline>
+                  <polyline points="3 8 7 4 11 8"></polyline>
+                  <polyline points="17 8 17 20"></polyline>
+                  <polyline points="13 16 17 20 21 16"></polyline>
+                </svg>
+              </button>
             </div>
 
             <!-- Time window selector (IM 19/03/2026 rules) -->
