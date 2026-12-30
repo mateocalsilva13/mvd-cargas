@@ -219,6 +219,7 @@
   let originMarker = null;
   let entryWarnMarker = null;
   let destMarkersById = {};
+  let customDestMarker = null;
   let watchId = null;
   let simRafId = null;
   let simLastTs = null;
@@ -1079,6 +1080,27 @@
         .setLngLat([d.lng, d.lat])
         .addTo(map);
     });
+
+    if (customDestMarker) {
+      customDestMarker.remove();
+      customDestMarker = null;
+    }
+    if (state.customSelection) {
+      const cd = state.customSelection;
+      const color = zoneColor(cd.zone);
+      const el = document.createElement('div');
+      el.title = cd.name;
+      el.innerHTML = `<div style="position:relative">
+        <div class="mvd-pin-label">${escapeHtml(cd.name)}</div>
+        <div class="mvd-pin-active" style="background:${color}"></div>
+      </div>`;
+      customDestMarker = new maplibregl.Marker({
+        element: el,
+        anchor: 'bottom'
+      })
+        .setLngLat([cd.lng, cd.lat])
+        .addTo(map);
+    }
   }
 
   // ===== Popups & Zone Clicks =====
@@ -2185,6 +2207,118 @@
     computeAndDrawRoute(true);
   }
 
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function classifyAddressZone(lat, lng) {
+    if (isNearLineSet(lat, lng, prohibitedIndex, 22)) {
+      return { zone: 'prohibido', zoneLabel: 'Vía Prohibida' };
+    }
+    if (isNearLineSet(lat, lng, corridorIndex, 45)) {
+      return { zone: 'corredor', zoneLabel: 'Corredor' };
+    }
+    return detectZoneAt(lat, lng);
+  }
+
+  function isInsideMvdBbox(lng, lat) {
+    return lng >= -56.45 && lng <= -56.02 && lat >= -34.95 && lat <= -34.70;
+  }
+
+  function dedupeGeoResults(items) {
+    const seen = new Set();
+    const out = [];
+    items.forEach((it) => {
+      if (!it || !it.name) return;
+      const key = `${norm(it.name)}|${it.lat.toFixed(4)},${it.lng.toFixed(4)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(it);
+    });
+    return out;
+  }
+
+  async function searchMontevideoAddresses(query, signal) {
+    const q = query.trim();
+    if (q.length < 3) return [];
+
+    // 1. Primary: Photon API (fast street + house number autocomplete biased to Montevideo)
+    try {
+      const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=-34.9011&lon=-56.1645&bbox=-56.45,-34.95,-56.02,-34.70&limit=6&lang=es`;
+      const res = await fetch(photonUrl, { signal });
+      if (res.ok) {
+        const data = await res.json();
+        const feats = Array.isArray(data && data.features) ? data.features : [];
+        const parsed = [];
+        feats.forEach((f) => {
+          const coords = f.geometry && f.geometry.coordinates;
+          if (!coords || coords.length < 2) return;
+          const lng = Number(coords[0]);
+          const lat = Number(coords[1]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isInsideMvdBbox(lng, lat)) return;
+          const p = f.properties || {};
+          const name = (p.street && p.housenumber)
+            ? `${p.street} ${p.housenumber}`
+            : (p.name || p.street || '');
+          if (!name) return;
+          const subParts = [p.district || p.locality || p.suburb, p.city || 'Montevideo']
+            .filter((v) => v && norm(v) !== norm(name));
+          const sub = subParts.join(', ') || 'Montevideo';
+          const z = classifyAddressZone(lat, lng);
+          parsed.push({
+            name,
+            sub,
+            fullAddress: sub ? `${name}, ${sub}` : name,
+            lat,
+            lng,
+            zone: z.zone,
+            zoneLabel: z.zoneLabel
+          });
+        });
+        const unique = dedupeGeoResults(parsed);
+        if (unique.length > 0) return unique.slice(0, 6);
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+    }
+
+    // 2. Fallback: Nominatim bounded to Montevideo, Uruguay
+    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=uy&viewbox=-56.45,-34.70,-56.02,-34.95&bounded=1&q=${encodeURIComponent(q)}`;
+    const res = await fetch(nomUrl, { signal, headers: { 'Accept-Language': 'es' } });
+    if (!res.ok) return [];
+    const list = await res.json();
+    if (!Array.isArray(list)) return [];
+    const parsed = [];
+    list.forEach((item) => {
+      const lat = Number(item.lat);
+      const lng = Number(item.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isInsideMvdBbox(lng, lat)) return;
+      const addr = item.address || {};
+      const name = addr.road
+        ? (addr.house_number ? `${addr.road} ${addr.house_number}` : addr.road)
+        : (item.name || String(item.display_name || '').split(',')[0].trim());
+      if (!name) return;
+      const subParts = [addr.suburb || addr.neighbourhood || addr.quarter, addr.city || 'Montevideo']
+        .filter((v) => v && norm(v) !== norm(name));
+      const sub = subParts.join(', ') || 'Montevideo';
+      const z = classifyAddressZone(lat, lng);
+      parsed.push({
+        name,
+        sub,
+        fullAddress: sub ? `${name}, ${sub}` : name,
+        lat,
+        lng,
+        zone: z.zone,
+        zoneLabel: z.zoneLabel
+      });
+    });
+    return dedupeGeoResults(parsed).slice(0, 6);
+  }
+
   function setupSearch() {
     const originInput = $('originSearch');
     const input = $('destinationSearch');
@@ -2192,49 +2326,99 @@
     const swapBtn = $('swapRouteBtn');
     const dd = $('searchResults');
     let activeField = 'dest';
+    let searchDebounceTimer = null;
+    let searchAbortCtrl = null;
+    let searchReqSeq = 0;
 
-    function renderDestList(q) {
-      const n = norm(q);
-      const hits = n
-        ? DESTINATIONS.filter((d) => norm(d.name).includes(n) || norm(d.address).includes(n) || norm(d.zoneLabel).includes(n))
-        : DESTINATIONS;
-      dd.innerHTML = hits.length
-        ? hits.map((d) => `
-            <button type="button" class="dd-item" data-dest-id="${d.id}" role="option">
-              <span><span class="dd-name">${d.name}</span><span class="dd-sub">${d.address}</span></span>
-              <span class="dd-tag dt-${d.zone}">${d.zoneLabel}</span>
-            </button>`).join('')
-        : `<div class="dd-item"><span class="dd-sub">Sin coincidencias simuladas</span></div>`;
-      dd.querySelectorAll('.dd-item[data-dest-id]').forEach((btn) => {
-        btn.addEventListener('click', () => selectDestination(btn.dataset.destId));
-      });
-      dd.classList.remove('hidden');
+    function cancelPendingSearch() {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      if (searchAbortCtrl) {
+        searchAbortCtrl.abort();
+        searchAbortCtrl = null;
+      }
     }
 
-    function renderOriginList(q) {
-      const n = norm(q);
-      const hits = n
+    function applyRemoteSelection(field, item) {
+      cancelPendingSearch();
+      dd.classList.add('hidden');
+      if (field === 'origin') {
+        state.origin = { lat: item.lat, lng: item.lng, label: item.name, isLiveGps: false };
+        state.pickingOrigin = false;
+        $('originModeBtn').classList.remove('active');
+        $('originModeBtn').setAttribute('aria-pressed', 'false');
+        syncOriginInput();
+        renderOriginMarker();
+        if (getDestination()) {
+          computeAndDrawRoute(true);
+        } else if (map) {
+          map.flyTo({ center: [item.lng, item.lat], zoom: 15, duration: 700 });
+        }
+        return;
+      }
+
+      state.selectedDestId = null;
+      state.customSelection = {
+        id: 'custom-addr',
+        name: item.name,
+        address: item.fullAddress,
+        zone: item.zone,
+        zoneLabel: item.zoneLabel,
+        lat: item.lat,
+        lng: item.lng
+      };
+      input.value = item.name;
+      clearBtn.classList.remove('hidden');
+      $('tolAddress').value = item.fullAddress;
+      closeActivePopup();
+      renderDestinationMarkers();
+      renderAlert();
+      computeAndDrawRoute(true);
+    }
+
+    function renderSuggestions(field, q, remoteItems, statusMode) {
+      const n = norm(q.trim());
+      const localHits = n
         ? DESTINATIONS.filter((d) => norm(d.name).includes(n) || norm(d.address).includes(n) || norm(d.zoneLabel).includes(n))
         : DESTINATIONS;
-      const quickActions = `
-        <button type="button" class="dd-item dd-item-action" data-origin-action="gps" role="option">
-          <span><span class="dd-name">Tu ubicación actual (GPS)</span><span class="dd-sub">Usar posición del dispositivo</span></span>
-        </button>
-        <button type="button" class="dd-item dd-item-action" data-origin-action="pick" role="option">
-          <span><span class="dd-name">Elegir punto en el mapa</span><span class="dd-sub">Tocá el mapa para fijar el origen</span></span>
-        </button>`;
-      const listHtml = hits.length
-        ? hits.map((d) => `
-            <button type="button" class="dd-item" data-origin-id="${d.id}" role="option">
-              <span><span class="dd-name">${d.name}</span><span class="dd-sub">${d.address}</span></span>
-              <span class="dd-tag dt-${d.zone}">${d.zoneLabel}</span>
-            </button>`).join('')
-        : `<div class="dd-item"><span class="dd-sub">Sin coincidencias simuladas</span></div>`;
-      dd.innerHTML = quickActions + listHtml;
+
+      const quickActions = (field === 'origin' && n.length < 3)
+        ? `
+          <button type="button" class="dd-item dd-item-action" data-origin-action="gps" role="option">
+            <span><span class="dd-name">Tu ubicación actual (GPS)</span><span class="dd-sub">Usar posición del dispositivo</span></span>
+          </button>
+          <button type="button" class="dd-item dd-item-action" data-origin-action="pick" role="option">
+            <span><span class="dd-name">Elegir punto en el mapa</span><span class="dd-sub">Tocá el mapa para fijar el origen</span></span>
+          </button>`
+        : '';
+
+      const localHtml = localHits.map((d) => `
+        <button type="button" class="dd-item" data-local-id="${d.id}" role="option">
+          <span><span class="dd-name">${escapeHtml(d.name)}</span><span class="dd-sub">${escapeHtml(d.address)}</span></span>
+          <span class="dd-tag dt-${d.zone}">${escapeHtml(d.zoneLabel)}</span>
+        </button>`).join('');
+
+      const remoteHtml = (remoteItems || []).map((item, idx) => `
+        <button type="button" class="dd-item" data-remote-idx="${idx}" role="option">
+          <span><span class="dd-name">${escapeHtml(item.name)}</span><span class="dd-sub">${escapeHtml(item.sub)}</span></span>
+          <span class="dd-tag dt-${item.zone}">${escapeHtml(item.zoneLabel)}</span>
+        </button>`).join('');
+
+      let statusHtml = '';
+      if (statusMode === 'loading') {
+        statusHtml = `<div class="dd-status">Buscando direcciones...</div>`;
+      } else if ((statusMode === 'empty' || statusMode === 'error') && localHits.length === 0 && (!remoteItems || remoteItems.length === 0)) {
+        statusHtml = `<div class="dd-status">No se encontraron direcciones en Montevideo</div>`;
+      }
+
+      dd.innerHTML = quickActions + localHtml + remoteHtml + statusHtml;
 
       const gpsBtn = dd.querySelector('[data-origin-action="gps"]');
       if (gpsBtn) {
         gpsBtn.addEventListener('click', () => {
+          cancelPendingSearch();
           state.pickingOrigin = false;
           $('originModeBtn').classList.remove('active');
           $('originModeBtn').setAttribute('aria-pressed', 'false');
@@ -2245,6 +2429,7 @@
       const pickBtn = dd.querySelector('[data-origin-action="pick"]');
       if (pickBtn) {
         pickBtn.addEventListener('click', () => {
+          cancelPendingSearch();
           state.pickingOrigin = true;
           $('originModeBtn').classList.add('active');
           $('originModeBtn').setAttribute('aria-pressed', 'true');
@@ -2252,32 +2437,69 @@
           showToast('Tocá el mapa para fijar tu origen', 0);
         });
       }
-      dd.querySelectorAll('.dd-item[data-origin-id]').forEach((btn) => {
+      dd.querySelectorAll('.dd-item[data-local-id]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const d = DESTINATIONS.find((x) => x.id === btn.dataset.originId);
-          if (!d) return;
-          state.origin = { lat: d.lat, lng: d.lng, label: d.name, isLiveGps: false };
-          state.pickingOrigin = false;
-          $('originModeBtn').classList.remove('active');
-          $('originModeBtn').setAttribute('aria-pressed', 'false');
-          syncOriginInput();
-          dd.classList.add('hidden');
-          renderOriginMarker();
-          if (getDestination()) computeAndDrawRoute(true);
+          cancelPendingSearch();
+          const id = btn.dataset.localId;
+          if (field === 'origin') {
+            const d = DESTINATIONS.find((x) => x.id === id);
+            if (!d) return;
+            state.origin = { lat: d.lat, lng: d.lng, label: d.name, isLiveGps: false };
+            state.pickingOrigin = false;
+            $('originModeBtn').classList.remove('active');
+            $('originModeBtn').setAttribute('aria-pressed', 'false');
+            syncOriginInput();
+            dd.classList.add('hidden');
+            renderOriginMarker();
+            if (getDestination()) computeAndDrawRoute(true);
+            else if (map) map.flyTo({ center: [d.lng, d.lat], zoom: 14, duration: 700 });
+          } else {
+            selectDestination(id);
+          }
+        });
+      });
+      dd.querySelectorAll('.dd-item[data-remote-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = remoteItems[Number(btn.dataset.remoteIdx)];
+          if (item) applyRemoteSelection(field, item);
         });
       });
       dd.classList.remove('hidden');
+    }
+
+    function scheduleRemoteSearch(field, rawQuery) {
+      cancelPendingSearch();
+      const q = rawQuery.trim();
+      if (q.length < 3) {
+        renderSuggestions(field, q, [], 'idle');
+        return;
+      }
+      const reqId = ++searchReqSeq;
+      renderSuggestions(field, q, [], 'loading');
+      searchDebounceTimer = setTimeout(async () => {
+        const ctrl = new AbortController();
+        searchAbortCtrl = ctrl;
+        try {
+          const results = await searchMontevideoAddresses(q, ctrl.signal);
+          if (reqId !== searchReqSeq || activeField !== field) return;
+          renderSuggestions(field, q, results, results.length ? 'idle' : 'empty');
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          if (reqId !== searchReqSeq || activeField !== field) return;
+          renderSuggestions(field, q, [], 'error');
+        }
+      }, 300);
     }
 
     if (originInput) {
       originInput.addEventListener('focus', () => {
         activeField = 'origin';
         originInput.select();
-        renderOriginList('');
+        renderSuggestions('origin', '', [], 'idle');
       });
       originInput.addEventListener('input', () => {
         activeField = 'origin';
-        renderOriginList(originInput.value);
+        scheduleRemoteSearch('origin', originInput.value);
       });
       originInput.addEventListener('blur', () => {
         setTimeout(() => {
@@ -2290,14 +2512,19 @@
 
     input.addEventListener('focus', () => {
       activeField = 'dest';
-      renderDestList('');
+      if (input.value.trim().length >= 3) {
+        scheduleRemoteSearch('dest', input.value);
+      } else {
+        renderSuggestions('dest', '', [], 'idle');
+      }
     });
     input.addEventListener('input', () => {
       activeField = 'dest';
       clearBtn.classList.toggle('hidden', !input.value);
-      renderDestList(input.value);
+      scheduleRemoteSearch('dest', input.value);
     });
     clearBtn.addEventListener('click', () => {
+      cancelPendingSearch();
       input.value = '';
       clearBtn.classList.add('hidden');
       state.selectedDestId = null;
@@ -2313,7 +2540,10 @@
       swapBtn.addEventListener('click', swapOriginAndDestination);
     }
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.search-sheet')) dd.classList.add('hidden');
+      if (!e.target.closest('.search-sheet')) {
+        cancelPendingSearch();
+        dd.classList.add('hidden');
+      }
     });
   }
 
